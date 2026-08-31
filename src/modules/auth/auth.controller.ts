@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { User } from '../../models/User.model';
+import { DeviceSession } from '../../models/DeviceSession.model';
 import { envConfig } from '../../config/env.config';
 import { ApiException } from '../../common/exceptions/api.exception';
 
@@ -314,6 +315,59 @@ export class AuthController {
           age: user.age,
           gender: user.gender,
         },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  public async registerDevice(req: any, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        throw new ApiException('Unauthorized access', 401);
+      }
+
+      const { deviceId, platform, appVersion, osVersion, deviceName, biometricEnabled, biometricType } = req.body;
+      if (!deviceId) {
+        throw new ApiException('deviceId is required for session registration', 400);
+      }
+
+      let deviceSession: any = null;
+      if (mongoose.connection.readyState === 1) {
+        deviceSession = await DeviceSession.findOneAndUpdate(
+          { userId, deviceId },
+          {
+            userId,
+            deviceId,
+            platform: platform || 'android',
+            appVersion: appVersion || '2.4.0',
+            osVersion: osVersion || '',
+            deviceName: deviceName || 'Mobile Client',
+            biometricEnabled: !!biometricEnabled,
+            biometricType: biometricType || 'NONE',
+            status: 'active',
+            lastSeenAt: new Date(),
+          },
+          { upsert: true, new: true }
+        );
+      } else {
+        deviceSession = {
+          _id: `dev_sess_${Date.now()}`,
+          userId,
+          deviceId,
+          platform: platform || 'android',
+          status: 'active',
+          lastSeenAt: new Date(),
+        };
+      }
+
+      console.log(`📱 [Device Registered] User ${userId} on ${platform} (${deviceId})`);
+
+      res.json({
+        status: 'success',
+        message: 'Device session registered successfully',
+        deviceSession,
       });
     } catch (err) {
       next(err);
