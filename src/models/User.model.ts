@@ -1,6 +1,7 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
 export interface IUser extends Document {
+  uuid?: string;
   name: string;
   email: string;
   password?: string;
@@ -14,6 +15,12 @@ export interface IUser extends Document {
 
 const UserSchema: Schema = new Schema(
   {
+    uuid: {
+      type: String,
+      default: () => `usr_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
+      sparse: true,
+      index: true,
+    },
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     password: { type: String, required: true },

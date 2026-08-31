@@ -18,12 +18,12 @@ export class AuthController {
       if (mongoose.connection.readyState === 1) {
         user = await User.findOne({ email: email.toLowerCase() });
         if (!user) {
-          throw new ApiException('Invalid credentials', 401);
+          throw new ApiException('Invalid email or password. Please try again.', 401);
         }
 
         const isMatch = await bcrypt.compare(password, user.password || '');
         if (!isMatch) {
-          throw new ApiException('Invalid credentials', 401);
+          throw new ApiException('Invalid email or password. Please try again.', 401);
         }
       } else {
         // Offline / Standalone Fallback User
@@ -67,24 +67,27 @@ export class AuthController {
       if (mongoose.connection.readyState === 1) {
         const existingUser = await User.findOne({ email: email.toLowerCase() });
         if (existingUser) {
-          throw new ApiException('User with this email already exists', 409);
+          throw new ApiException('An account with this email address already exists. Please log in.', 409);
         }
 
         const hashedPassword = await bcrypt.hash(password, 10);
+        const generatedUuid = `usr_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+
         newUser = await User.create({
-          name,
-          email: email.toLowerCase(),
+          uuid: generatedUuid,
+          name: name.trim(),
+          email: email.toLowerCase().trim(),
           password: hashedPassword,
-          phone,
-          age,
-          gender,
+          phone: phone ? phone.trim() : '',
+          age: age ? Number(age) : 28,
+          gender: gender || 'male',
         });
       } else {
         // Offline / Standalone Fallback User
         newUser = {
           _id: `usr_${Date.now()}`,
-          name,
-          email: email.toLowerCase(),
+          name: name.trim(),
+          email: email.toLowerCase().trim(),
           role: 'patient',
           phone,
           age,
@@ -108,7 +111,10 @@ export class AuthController {
           role: newUser.role,
         },
       });
-    } catch (err) {
+    } catch (err: any) {
+      if (err.code === 11000) {
+        return next(new ApiException('An account with this email address already exists. Please log in.', 409));
+      }
       next(err);
     }
   }
