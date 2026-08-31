@@ -698,6 +698,53 @@ export class AuthController {
     }
   }
 
+  // --- STEP 24: Logout All Devices & Invalidate All Active Sessions ---
+  public async logoutAllDevices(req: any, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        throw new ApiException('Unauthorized access', 401);
+      }
+
+      if (mongoose.connection.readyState === 1) {
+        // 1. Invalidate all active AuthSessions
+        await AuthSession.updateMany(
+          { userId, status: 'active' },
+          { status: 'revoked', revokedAt: new Date() }
+        );
+
+        // 2. Revoke all active DeviceSessions and UserDevices
+        await DeviceSession.updateMany(
+          { userId },
+          { status: 'revoked', lastSeenAt: new Date() }
+        );
+
+        await UserDevice.updateMany(
+          { userId },
+          { status: 'revoked', biometricEnabled: false, revokedAt: new Date() }
+        );
+      }
+
+      // 3. Log Audit Event
+      logSecurityEvent({
+        userId,
+        eventType: 'LOGOUT',
+        ip: req.ip || req.socket?.remoteAddress,
+        userAgent: req.headers['user-agent'],
+        metadata: { type: 'LOGOUT_ALL_DEVICES' },
+      }).catch(() => {});
+
+      console.log(`🛑 [Logout All Devices] All sessions revoked for user ${userId}`);
+
+      res.json({
+        status: 'success',
+        message: 'All device sessions and tokens have been revoked successfully.',
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   // --- STEP 11: Verify OTP (Standalone Check) ---
   public async verifyOtp(req: Request, res: Response, next: NextFunction) {
     try {
@@ -736,7 +783,10 @@ export class AuthController {
 
       let devices: any[] = [];
       if (mongoose.connection.readyState === 1) {
-        devices = await DeviceSession.find({ userId }).sort({ lastSeenAt: -1 });
+        devices = await DeviceSession.find({ userId, status: { $ne: 'revoked' } }).sort({ lastSeenAt: -1 }).lean();
+        if (devices.length === 0) {
+          devices = await UserDevice.find({ userId, status: { $ne: 'revoked' } }).sort({ lastSeenAt: -1 }).lean();
+        }
       }
 
       res.json({
