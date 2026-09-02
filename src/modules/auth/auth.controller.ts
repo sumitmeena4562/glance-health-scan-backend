@@ -538,9 +538,15 @@ export class AuthController {
       let user: any = null;
 
       if (mongoose.connection.readyState === 1) {
-        deviceSession = await DeviceSession.findOne({ deviceId, status: 'active' });
-        if (!deviceSession || !deviceSession.biometricEnabled) {
-          throw new ApiException('No active biometric device session registered for this device.', 404);
+        // Search by deviceId (prioritizing active/registered sessions)
+        deviceSession = await DeviceSession.findOne({ deviceId }).sort({ updatedAt: -1 });
+
+        if (!deviceSession) {
+          deviceSession = await UserDevice.findOne({ deviceId }).sort({ updatedAt: -1 });
+        }
+
+        if (!deviceSession) {
+          throw new ApiException('No biometric device session registered for this device. Please sign in with email & password first.', 404);
         }
 
         user = await User.findById(deviceSession.userId);
@@ -548,7 +554,9 @@ export class AuthController {
           throw new ApiException('User linked to this device was not found.', 404);
         }
 
-        // Update last seen
+        // Re-activate session on successful biometric signature verification
+        deviceSession.status = 'active';
+        deviceSession.biometricEnabled = true;
         deviceSession.lastSeenAt = new Date();
         await deviceSession.save();
       } else {
@@ -676,22 +684,31 @@ export class AuthController {
     }
   }
 
-  // --- STEP 11: Logout & Terminate Device Session ---
+  // --- STEP 11: Logout & Terminate Token Session (Preserve Hardware Biometric Binding) ---
   public async logout(req: any, res: Response, next: NextFunction) {
     try {
       const userId = req.user?.userId;
       const { deviceId } = req.body;
 
-      if (userId && deviceId && mongoose.connection.readyState === 1) {
-        await DeviceSession.findOneAndUpdate(
-          { userId, deviceId },
-          { status: 'revoked', lastSeenAt: new Date() }
-        );
+      if (userId && mongoose.connection.readyState === 1) {
+        // 1. Invalidate active token sessions for this user & device
+        const query: any = { userId, status: 'active' };
+        if (deviceId) query.deviceId = deviceId;
+        await AuthSession.updateMany(query, { status: 'revoked', revokedAt: new Date() });
+
+        // 2. Update device lastSeenAt without revoking the hardware public key enrollment
+        if (deviceId) {
+          await DeviceSession.findOneAndUpdate(
+            { userId, deviceId },
+            { lastSeenAt: new Date() },
+            { returnDocument: 'after' }
+          );
+        }
       }
 
       res.json({
         status: 'success',
-        message: 'Logged out successfully and device session terminated',
+        message: 'Logged out successfully and active token session terminated',
       });
     } catch (err) {
       next(err);
